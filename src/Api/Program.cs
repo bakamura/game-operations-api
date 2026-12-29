@@ -27,7 +27,6 @@ app.MapPost("/players", (PlayerDatabase playerDatabase, PlayerCreateRequestDto p
             if (playerDatabase.Players.Values.Any(p =>
                     p.Name.Equals(playerCreateRequestDto.Name, StringComparison.OrdinalIgnoreCase)))
                 return Results.Conflict($"Name {playerCreateRequestDto.Name} already exists.");
-            Thread.Sleep(200);
             Guid id = Guid.NewGuid();
             player = new(id, playerCreateRequestDto.Name, playerCreateRequestDto.Level);
             if (playerDatabase.Players.TryAdd(id, player)) break;
