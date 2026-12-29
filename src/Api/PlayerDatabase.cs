@@ -27,17 +27,33 @@ public class PlayerDatabase
 
     public Player? Get(Guid id) => _players.GetValueOrDefault(id);
 
-    public (UpdateResult, Player?) Update(Guid id, PlayerUpdateRequestDto playerUpdateRequest)
+    public (UpdateResult, Player?, string?) Update(Guid id, PlayerUpdateRequestDto playerUpdateRequest)
     {
         lock (_players)
         {
-            if (!_players.TryGetValue(id, out Player? playerCurrent)) return (UpdateResult.NotFound, null);
+            if (!_players.TryGetValue(id, out Player? playerCurrent)) return (UpdateResult.NotFound, null, null);
             if (!playerUpdateRequest.Name.Equals(playerCurrent.Name, StringComparison.OrdinalIgnoreCase) &&
                 _players.Values.Any(p =>
                     p.Name.Equals(playerUpdateRequest.Name, StringComparison.OrdinalIgnoreCase)))
-                return (UpdateResult.NameConflict, playerCurrent);
+                return (UpdateResult.NameConflict, playerCurrent, playerUpdateRequest.Name);
             _players[id] = new(id, playerUpdateRequest.Name, playerUpdateRequest.Level);
-            return (UpdateResult.Success, _players[id]);
+            return (UpdateResult.Success, _players[id], playerUpdateRequest.Name);
+        }
+    }
+
+    public (UpdateResult, Player?, string?) Patch(Guid id, PlayerPatchRequestDto playerPatchRequest)
+    {
+        lock (_players)
+        {
+            if (!_players.TryGetValue(id, out Player? playerCurrent)) return (UpdateResult.NotFound, null, null);
+            if (playerPatchRequest.Name is { } name &&
+                !name.Equals(playerCurrent.Name, StringComparison.OrdinalIgnoreCase) &&
+                _players.Values.Any(p =>
+                    p.Name.Equals(playerPatchRequest.Name, StringComparison.OrdinalIgnoreCase)))
+                return (UpdateResult.NameConflict, playerCurrent, name);
+            _players[id] = new(id, playerPatchRequest.Name ?? playerCurrent.Name,
+                playerPatchRequest.Level ?? playerCurrent.Level);
+            return (UpdateResult.Success, _players[id], playerPatchRequest.Name);
         }
     }
 
@@ -48,7 +64,7 @@ public class PlayerDatabase
             return _players.TryRemove(id, out _);
         }
     }
-    
+
     public enum UpdateResult
     {
         Success,
