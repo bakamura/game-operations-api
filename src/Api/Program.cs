@@ -1,62 +1,69 @@
 using System.Diagnostics;
 using Api;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false); // dev matches prod
 builder.Services.AddSingleton<PlayerDatabase>();
+builder.Services.AddOpenApi();
 
 WebApplication app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
 const int playerNameLengthCap = 20;
 const int playerLevelCap = 100;
 
-app.MapPost("/players", (PlayerDatabase playerDatabase, PlayerCreateRequestDto playerCreateRequestDto) =>
-{
-    Dictionary<string, string[]> validate =
-        PlayerRequestValidate(playerCreateRequestDto.Name, playerCreateRequestDto.Level);
-    if (validate.Count > 0) return Results.ValidationProblem(errors: validate, statusCode: 400);
+app.MapPost("/players", Results<Created<PlayerResponseDto>, ValidationProblem, ProblemHttpResult> (
+        PlayerDatabase playerDatabase, PlayerCreateRequestDto playerCreateRequestDto) =>
+    {
+        Dictionary<string, string[]> validate =
+            PlayerRequestValidate(playerCreateRequestDto.Name, playerCreateRequestDto.Level);
+        if (validate.Count > 0) return TypedResults.ValidationProblem(validate);
 
-    Player? player = playerDatabase.Create(playerCreateRequestDto);
+        Player? player = playerDatabase.Create(playerCreateRequestDto);
 
-    return player == null
-        ? Results.Problem(detail: $"Name {playerCreateRequestDto.Name} already exists.", statusCode: 409)
-        : Results.Created($"/players/{player.Id}", new PlayerResponseDto(player.Id, player.Name, player.Level));
-});
+        return player == null
+            ? TypedResults.Problem(detail: $"Name {playerCreateRequestDto.Name} already exists.", statusCode: 409)
+            : TypedResults.Created($"/players/{player.Id}",
+                new PlayerResponseDto(player.Id, player.Name, player.Level));
+    })
+    .ProducesProblem(409);
 
 app.MapGet("/players", (PlayerDatabase playerDatabase) => playerDatabase.GetAll());
 
-app.MapGet("/players/{id:guid}", (PlayerDatabase playerDatabase, Guid id) =>
+app.MapGet("/players/{id:guid}", Results<Ok<PlayerResponseDto>, NotFound> (PlayerDatabase playerDatabase, Guid id) =>
 {
     Player? player = playerDatabase.Get(id);
     return player == null
-        ? Results.NotFound()
-        : Results.Ok(new PlayerResponseDto(player.Id, player.Name, player.Level));
+        ? TypedResults.NotFound()
+        : TypedResults.Ok(new PlayerResponseDto(player.Id, player.Name, player.Level));
 });
 
-app.MapPut("/players/{id:guid}",
-    (PlayerDatabase playerDatabase, Guid id, PlayerUpdateRequestDto playerUpdateRequestDto) =>
+app.MapPut("/players/{id:guid}", Results<Ok<PlayerResponseDto>, NotFound, ValidationProblem, ProblemHttpResult>
+        (PlayerDatabase playerDatabase, Guid id, PlayerUpdateRequestDto playerUpdateRequestDto) =>
     {
         Dictionary<string, string[]> validate =
             PlayerRequestValidate(playerUpdateRequestDto.Name, playerUpdateRequestDto.Level);
-        if (validate.Count > 0) return Results.ValidationProblem(errors: validate, statusCode: 400);
+        if (validate.Count > 0) return TypedResults.ValidationProblem(errors: validate);
 
         (PlayerDatabase.UpdateResult result, Player? player) update = playerDatabase.Update(id, playerUpdateRequestDto);
         return update.result switch
         {
-            PlayerDatabase.UpdateResult.NotFound => Results.NotFound(),
-            PlayerDatabase.UpdateResult.NameConflict => Results.Problem(
+            PlayerDatabase.UpdateResult.NotFound => TypedResults.NotFound(),
+            PlayerDatabase.UpdateResult.NameConflict => TypedResults.Problem(
                 detail: $"Name {playerUpdateRequestDto.Name} already exists.", statusCode: 409),
-            PlayerDatabase.UpdateResult.Success => Results.Ok(new PlayerResponseDto(update.player!.Id,
+            PlayerDatabase.UpdateResult.Success => TypedResults.Ok(new PlayerResponseDto(update.player!.Id,
                 update.player.Name,
                 update.player.Level)),
             _ => throw new UnreachableException()
         };
-    });
+    })
+    .ProducesProblem(409);
 
 app.MapDelete("/players/{id:guid}", (PlayerDatabase playerDatabase, Guid id) => !playerDatabase.Remove(id)
     ? Results.NotFound()
